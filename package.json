@@ -1,0 +1,79 @@
+{
+  "name": "ai-dependency-verifier",
+  "version": "0.1.0",
+  "description": "Verify npm packages recommended by AI coding assistants: existence, versions, integrity, imports, advisories, scripts.",
+  "type": "module",
+  "bin": {
+    "depverify": "dist/cli/index.js"
+  },
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md",
+    "docs"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "Apache-2.0",
+  "keywords": [
+    "npm",
+    "supply-chain",
+    "ai",
+    "dependency",
+    "verify",
+    "security",
+    "cli"
+  ],
+  "scripts": {
+    "dev": "tsx src/cli/index.ts",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/cli/index.js",
+    "lint": "eslint .",
+    "format": "prettier --check .",
+    "format:fix": "prettier --write .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:coverage": "vitest run --coverage",
+    "test:integration": "vitest run tests/integration",
+    "test:smoke": "npm run build && vitest run --config vitest.smoke.config.ts",
+    "prepack": "npm run build"
+  },
+  "dependencies": {
+    "commander": "^15.1.0",
+    "npm-package-arg": "^14.0.0",
+    "semver": "^7.8.6",
+    "typescript": "^6.0.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@types/npm-package-arg": "^6.1.4",
+    "@types/semver": "^7.8.0",
+    "@vitest/coverage-v8": "^5.1.2",
+    "eslint": "^10.17.0",
+    "prettier": "^3.10.3",
+    "tsx": "^4.23.16",
+    "typescript-eslint": "^8.76.0",
+    "vitest": "^5.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/wahabansari/ai-dependency-verifier.git"
+  },
+  "bugs": {
+    "url": "https://github.com/wahabansari/ai-dependency-verifier/issues"
+  },
+  "homepage": "https://github.com/wahabansari/ai-dependency-verifier#readme"
+}
