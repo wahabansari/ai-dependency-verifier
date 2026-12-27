@@ -1,6 +1,7 @@
 export const MARK_START = '<!-- depverify:start -->';
 export const MARK_END = '<!-- depverify:end -->';
 export const GUARD_COMMAND = 'depverify guard';
+export const GUARD_MATCHER = 'Bash|PowerShell|Edit|Write|MultiEdit';
 
 /** Instructions for AI coding assistants. Plain text rules, enforced only by the assistant's goodwill. */
 export const RULES_TEXT = `## Dependency verification (depverify)
@@ -63,7 +64,7 @@ jobs:
 
 export function claudeHookEntry(): Record<string, unknown> {
   return {
-    matcher: 'Bash|PowerShell',
+    matcher: GUARD_MATCHER,
     hooks: [{ type: 'command', command: GUARD_COMMAND, timeout: 60 }],
   };
 }

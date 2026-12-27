@@ -10,8 +10,14 @@ import { loadPolicy } from '../policy/thresholds.js';
 import { renderJson } from './formatters/json.js';
 import { renderSarif } from './formatters/sarif.js';
 import { renderTerminal } from './formatters/terminal.js';
+import { detectPackageManager, installArgs, installExact, type Runner } from '../core/installer.js';
+import { readProjectPackageJson } from '../parser/package-json.js';
+import { applicable, planFixes, renderFixPlan } from '../core/fix.js';
+import { serveMcp } from '../mcp/server.js';
+import { loadNpmrc } from '../registry/npmrc.js';
 import { runDoctor } from './commands/doctor.js';
-import { GUARD_EXIT, commandFromHookInput, runGuard } from './commands/guard-run.js';
+import { GUARD_EXIT, commandFromHookInput, runGuard, guardPackages } from './commands/guard-run.js';
+import { packagesFromEdit } from './commands/guard-edit.js';
 import { ALL_TARGETS, applyInit, planInit, renderPlan, type InitTarget } from '../integrations/init.js';
 
 export interface MainDeps {
@@ -22,6 +28,8 @@ export interface MainDeps {
   isTTY?: boolean;
   /** Reads all of stdin (used by `guard`); injectable for tests. */
   readStdin?: () => Promise<string>;
+  /** Runs the package manager for `add` / `fix --write`; injectable for tests. */
+  runInstall?: Runner;
 }
 
 interface GlobalOpts {
@@ -38,6 +46,8 @@ interface GlobalOpts {
   maxConcurrency: number;
   failOn: FailOn;
   alternatives: 'auto' | 'always' | 'never';
+  useNpmrc?: boolean;
+  verifyProvenance?: boolean;
 }
 
 async function readAllStdin(): Promise<string> {
@@ -95,6 +105,11 @@ async function emit(
   }
 }
 
+async function devDependencyNames(cwd: string): Promise<Set<string>> {
+  const pkg = await readProjectPackageJson(cwd);
+  return new Set(Object.keys(pkg.devDependencies ?? {}));
+}
+
 async function buildContext(o: GlobalOpts, version: string, deps: MainDeps): Promise<Context> {
   const cwd = path.resolve(o.cwd);
   const { policy } = await loadPolicy(cwd);
@@ -112,9 +127,10 @@ async function buildContext(o: GlobalOpts, version: string, deps: MainDeps): Pro
       quiet: !!o.quiet,
       ...(o.source ? { source: o.source } : {}),
       ...(o.codeFile ? { codeFile: o.codeFile } : {}),
+      ...(o.verifyProvenance ? { verifyProvenance: true } : {}),
     },
     policy,
-    deps.overrides,
+    o.useNpmrc ? { ...deps.overrides, npmrc: await loadNpmrc(cwd, deps.env ?? process.env) } : deps.overrides,
   );
 }
 
@@ -140,6 +156,8 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
     .option('--output <file>', 'write the report to a file instead of stdout')
     .option('--source <path>', 'source file or directory whose imports are checked')
     .option('--code-file <file>', 'a single code file whose imports are checked')
+    .option('--use-npmrc', 'use private/scoped registries from .npmrc (tokens only from your user file)')
+    .option('--verify-provenance', 'cryptographically verify provenance attestations (Sigstore)')
     .option('--offline', 'use only cached data; never touch the network')
     .option('--no-cache', 'do not read or write the local cache')
     .option('--verbose', 'show passing findings and debug output')
@@ -175,9 +193,12 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
   program
     .command('scan')
     .description('Scan the project in --cwd (package.json + package-lock.json + source imports)')
-    .action(async () => {
+    .option('--changed-only', 'only check dependencies added or changed since --base (needs git)')
+    .option('--base <ref>', 'git ref that --changed-only compares against', 'HEAD')
+    .action(async (s: { changedOnly?: boolean; base: string }) => {
       const o = opts();
       const ctx = await buildContext(o, version, deps);
+      if (s.changedOnly) ctx.opts.changedSince = s.base;
       if (!o.quiet) ctx.log.info(`Scanning ${path.resolve(o.cwd)} ...`);
       const report = await runScan(ctx);
       await emit(report, o, { stdout, color });
@@ -202,7 +223,15 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
           if (!raw.trim())
             throw new Error('no hook payload on stdin. Use --command "<shell command>" to test by hand.');
           const parsed = commandFromHookInput(raw);
-          if (parsed.skip || parsed.command === undefined) return;
+          if (parsed.skip) return;
+          if (parsed.edit) {
+            const found = await packagesFromEdit(parsed.edit, path.resolve(o.cwd));
+            if (found.specs.length === 0) return;
+            const ectx = await buildContext({ ...o, alternatives: 'never', quiet: true }, version, deps);
+            exitCode = await guardPackages(found, ectx, { stdout, stderr });
+            return;
+          }
+          if (parsed.command === undefined) return;
           command = parsed.command;
         }
         // Advice would only slow the hook down; guard always skips it and keeps output machine-friendly.
@@ -222,6 +251,7 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
     .option('--cursor', 'Cursor rule file (.cursor/rules/depverify.mdc)')
     .option('--copilot', 'GitHub Copilot instructions block')
     .option('--ci', 'GitHub Actions workflow running "depverify scan"')
+    .option('--mcp', 'MCP server entry in .mcp.json')
     .option('--all', 'all of the above')
     .option('--write', 'actually write the files (default is a dry run)')
     .action(async (i: Record<string, boolean | undefined>) => {
@@ -229,13 +259,109 @@ export async function main(argv: string[], deps: MainDeps = {}): Promise<number>
       const targets = i.all ? ALL_TARGETS : ALL_TARGETS.filter((t: InitTarget) => i[t]);
       if (targets.length === 0)
         throw new DepverifyError(
-          'Choose at least one target: --claude, --agents, --cursor, --copilot, --ci or --all.',
+          'Choose at least one target: --claude, --agents, --cursor, --copilot, --ci, --mcp or --all.',
           'usage',
         );
       const cwd = path.resolve(o.cwd);
       const actions = await planInit(cwd, targets);
       if (i.write) await applyInit(actions);
       stdout(renderPlan(actions, cwd, !!i.write));
+    });
+
+  program
+    .command('add')
+    .description('Verify packages, then install the exact verified versions (lifecycle scripts disabled)')
+    .argument('<specs...>', 'package specs')
+    .option('-D, --save-dev', 'add to devDependencies')
+    .option('--yes', 'install even with warnings or incomplete checks (never with BLOCK findings)')
+    .option('--run-scripts', 'let the package manager run lifecycle scripts')
+    .option('--dry-run', 'verify and show the install command without running it')
+    .action(
+      async (
+        specs: string[],
+        a: { saveDev?: boolean; yes?: boolean; runScripts?: boolean; dryRun?: boolean },
+      ) => {
+        const o = opts();
+        const ctx = await buildContext(o, version, deps);
+        const report = await runVerify(specs, ctx);
+        await emit(report, o, { stdout, color });
+        const blocked = report.findings.some((f) => f.status === 'BLOCK' && !f.suppressed);
+        const unsupported = report.packages.filter(
+          (x) => !x.version || x.name.startsWith('pypi:') || x.requested?.includes('@npm:'),
+        );
+        if (blocked || unsupported.length) {
+          stderr('Not installing: verification failed or a spec is not a registry package.\n');
+          exitCode = 1;
+          return;
+        }
+        if (report.result !== 'PASSED' && !a.yes) {
+          stderr(`Not installing: the result is ${report.result}. Review it, then re-run with --yes.\n`);
+          exitCode = 1;
+          return;
+        }
+        const exact = report.packages.map((x) => `${x.name}@${x.version}`);
+        const install = { dev: !!a.saveDev, runScripts: !!a.runScripts };
+        if (a.dryRun) {
+          const pm = await detectPackageManager(ctx.opts.cwd);
+          stdout(`Would run: ${pm} ${installArgs(pm, exact, install).join(' ')}\n`);
+          return;
+        }
+        const res = await installExact(ctx.opts.cwd, exact, install, deps.runInstall);
+        stdout(`Ran: ${res.command}\n`);
+        exitCode = res.code === 0 ? 0 : 4;
+      },
+    );
+
+  program
+    .command('fix')
+    .description('Plan upgrades for vulnerable dependencies (changes nothing unless --write)')
+    .option('--write', 'install the direct, same-major upgrades (lifecycle scripts disabled)')
+    .option('--allow-major', 'with --write, also apply major version upgrades')
+    .action(async (f: { write?: boolean; allowMajor?: boolean }) => {
+      const o = opts();
+      const ctx = await buildContext({ ...o, alternatives: 'never' }, version, deps);
+      const report = await runScan(ctx);
+      const items = await planFixes(ctx, report);
+      stdout(o.format === 'json' ? `${JSON.stringify(items, null, 2)}\n` : renderFixPlan(items));
+      if (report.result === 'INCOMPLETE') {
+        stderr('The scan was incomplete, so this plan may be missing vulnerabilities.\n');
+        exitCode = 3;
+      }
+      const todo = applicable(items, !!f.allowMajor);
+      if (!f.write || todo.length === 0) return;
+      const check = await runVerify(todo, ctx);
+      if (check.findings.some((x) => x.status === 'BLOCK' && !x.suppressed)) {
+        await emit(check, o, { stdout, color });
+        stderr('Not installing: an upgrade target failed verification.\n');
+        exitCode = 1;
+        return;
+      }
+      // Keep devDependencies in devDependencies.
+      const dev = await devDependencyNames(ctx.opts.cwd);
+      const isDev = (spec: string) => dev.has(spec.slice(0, spec.lastIndexOf('@')));
+      for (const group of [false, true]) {
+        const specs = todo.filter((spec) => isDev(spec) === group);
+        if (specs.length === 0) continue;
+        const res = await installExact(ctx.opts.cwd, specs, { dev: group }, deps.runInstall);
+        stdout(`Ran: ${res.command}\n`);
+        if (res.code !== 0) exitCode = 4;
+      }
+    });
+
+  program
+    .command('mcp')
+    .description('Run as a Model Context Protocol server over stdio (read-only tools for AI assistants)')
+    .action(async () => {
+      const o = opts();
+      const make = (over: Partial<Context['opts']>) =>
+        buildContext({ ...o, ...(over.cwd ? { cwd: over.cwd } : {}), quiet: true }, version, deps).then(
+          (ctx) => {
+            if (over.codeFile) ctx.opts.codeFile = over.codeFile;
+            if (over.alternatives) ctx.opts.alternatives = over.alternatives;
+            return ctx;
+          },
+        );
+      await serveMcp(process.stdin, stdout, make, version);
     });
 
   program

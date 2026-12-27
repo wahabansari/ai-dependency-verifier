@@ -69,7 +69,13 @@ export async function inspectTarball(manifest: VersionManifest, ctx: Context): P
   ctx.contacted.add('npm registry (tarball)');
   let inspection;
   try {
-    inspection = await downloadAndInspect(ctx.http, dist.tarball, expected, ctx.registry.host, ctx.limits);
+    inspection = await downloadAndInspect(
+      ctx.http,
+      dist.tarball,
+      expected,
+      ctx.registry.hostFor(name),
+      ctx.limits,
+    );
   } catch (err) {
     if (err instanceof ArchiveError) {
       const retryable = err.reason === 'truncated';

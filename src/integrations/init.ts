@@ -5,6 +5,7 @@ import {
   CI_WORKFLOW,
   CURSOR_MDC,
   GUARD_COMMAND,
+  GUARD_MATCHER,
   MARKDOWN_BLOCK,
   MARK_END,
   MARK_START,
@@ -12,8 +13,8 @@ import {
   claudeHookEntry,
 } from './templates.js';
 
-export type InitTarget = 'claude' | 'agents' | 'cursor' | 'copilot' | 'ci';
-export const ALL_TARGETS: InitTarget[] = ['claude', 'agents', 'cursor', 'copilot', 'ci'];
+export type InitTarget = 'claude' | 'agents' | 'cursor' | 'copilot' | 'ci' | 'mcp';
+export const ALL_TARGETS: InitTarget[] = ['claude', 'agents', 'cursor', 'copilot', 'ci', 'mcp'];
 
 export interface InitAction {
   target: InitTarget;
@@ -83,9 +84,16 @@ async function planClaudeSettings(cwd: string): Promise<InitAction> {
   }
   const hooks = (doc.hooks && typeof doc.hooks === 'object' ? doc.hooks : {}) as Record<string, unknown>;
   const pre = Array.isArray(hooks.PreToolUse) ? (hooks.PreToolUse as unknown[]) : [];
-  const already = pre.some((e) => JSON.stringify(e).includes(GUARD_COMMAND));
-  if (already) return { target: 'claude', file, kind: 'unchanged', note: 'guard hook already configured' };
-  const next = { ...doc, hooks: { ...hooks, PreToolUse: [...pre, claudeHookEntry()] } };
+  const isOurs = (e: unknown) => JSON.stringify(e).includes(GUARD_COMMAND);
+  // 0.1.0 installed a shell-only matcher; widen exactly that one so package.json edits are covered too.
+  const outdated = (e: unknown) => isOurs(e) && (e as { matcher?: unknown }).matcher === 'Bash|PowerShell';
+  const stale = pre.some(outdated);
+  if (pre.some(isOurs) && !stale)
+    return { target: 'claude', file, kind: 'unchanged', note: 'guard hook already configured' };
+  const entries = stale
+    ? pre.map((e) => (outdated(e) ? { ...(e as object), matcher: GUARD_MATCHER } : e))
+    : [...pre, claudeHookEntry()];
+  const next = { ...doc, hooks: { ...hooks, PreToolUse: entries } };
   return {
     target: 'claude',
     file,
@@ -95,10 +103,38 @@ async function planClaudeSettings(cwd: string): Promise<InitAction> {
   };
 }
 
+async function planMcp(cwd: string): Promise<InitAction> {
+  const file = path.join(cwd, '.mcp.json');
+  const existing = await read(file);
+  let doc: { mcpServers?: Record<string, unknown> } = {};
+  if (existing !== undefined) {
+    try {
+      doc = JSON.parse(existing) as typeof doc;
+      if (!doc || typeof doc !== 'object' || Array.isArray(doc)) throw new Error('not an object');
+    } catch {
+      throw new DepverifyError(`${file} is not valid JSON; fix it first. Nothing was written.`, 'usage');
+    }
+  }
+  if (doc.mcpServers?.depverify)
+    return { target: 'mcp', file, kind: 'unchanged', note: 'server already configured' };
+  const next = {
+    ...doc,
+    mcpServers: { ...doc.mcpServers, depverify: { command: 'depverify', args: ['mcp'] } },
+  };
+  return {
+    target: 'mcp',
+    file,
+    kind: existing === undefined ? 'create' : 'update',
+    note: 'MCP server "depverify" added; other servers kept',
+    content: `${JSON.stringify(next, null, 2)}\n`,
+  };
+}
+
 export async function planInit(cwd: string, targets: InitTarget[]): Promise<InitAction[]> {
   const actions: InitAction[] = [];
   for (const t of targets) {
-    if (t === 'claude') {
+    if (t === 'mcp') actions.push(await planMcp(cwd));
+    else if (t === 'claude') {
       actions.push(await planClaudeSettings(cwd));
       actions.push(
         await planOwnedFile('claude', path.join(cwd, '.claude', 'skills', 'depverify', 'SKILL.md'), SKILL_MD),

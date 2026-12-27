@@ -15,6 +15,8 @@ export interface HttpClientOptions {
   cache: FileCache;
   logger: Logger;
   userAgent: string;
+  /** Authorization header for a URL (private registries only). */
+  authFor?: (url: string) => string | undefined;
   fetchImpl?: typeof fetch;
   sleep?: (ms: number) => Promise<void>;
   baseDelayMs?: number;
@@ -97,10 +99,15 @@ export class HttpClient {
       let delay = base * 2 ** attempt + Math.floor(Math.random() * base);
       try {
         this.requestCount++;
+        const authorization = this.opts.authFor?.(url);
         const res = await this.doFetch(url, {
           ...init,
           redirect: init.redirect ?? 'follow',
-          headers: { 'user-agent': this.opts.userAgent, ...(init.headers as Record<string, string>) },
+          headers: {
+            'user-agent': this.opts.userAgent,
+            ...(authorization ? { authorization } : {}),
+            ...(init.headers as Record<string, string>),
+          },
           signal: AbortSignal.timeout(this.opts.timeoutMs),
         });
         if (RETRYABLE.has(res.status) && attempt < this.opts.retries) {

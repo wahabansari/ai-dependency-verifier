@@ -46,7 +46,7 @@ echo '{"tool_name":"Bash","tool_input":{"command":"npm i zod"}}' | depverify gua
 
 ## What this does NOT cover
 
-- The guard sees **shell commands only**. If an assistant edits `package.json` directly with a file-editing tool, the guard does not see it. The instructions tell the assistant to run `depverify scan` afterwards and CI catches it at the pull request. Neither is a guarantee.
+- The guard sees shell commands and `Edit`/`Write`/`MultiEdit` changes to `package.json`. Other ways of editing the file (a script, another tool) are not seen; `depverify scan` and CI are the backstop. Neither is a guarantee.
 - Hooks were tested here with simulated payloads and the real registry; they were **not** tested inside a live Claude Code, Cursor or Copilot session. Confirm in your own setup that the hook fires (a deliberate install of a made-up package name is a good check).
 - The `additionalContext` reply for warnings depends on your Claude Code version supporting it; the blocking path (exit 2) is the long-standing hook contract.
 - Other assistants have no equivalent of a pre-execution hook; for those the instruction files and CI are the available mechanisms.

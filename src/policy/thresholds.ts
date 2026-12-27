@@ -21,6 +21,16 @@ export const PolicySchema = z
     /** Advisory ids to ignore. Ignored advisories are still listed as suppressed. */
     ignoreAdvisories: z.array(z.string()).default([]),
     popularPackages: z.array(z.string()).default([]),
+    /** Cooldown: warn about packages first published fewer than N days ago (0 disables). */
+    minPackageAgeDays: z.number().int().min(0).max(3650).default(30),
+    /** Cooldown: warn about versions published fewer than N days ago (0 disables). */
+    minVersionAgeDays: z.number().int().min(0).max(3650).default(3),
+    /** What a cooldown violation does. */
+    cooldownAction: z.enum(['warn', 'block']).default('warn'),
+    /** SPDX ids. If non-empty, every other license is flagged. */
+    allowedLicenses: z.array(z.string()).default([]),
+    blockedLicenses: z.array(z.string()).default([]),
+    licenseAction: z.enum(['warn', 'block']).default('warn'),
     cacheTtlSeconds: z
       .number()
       .int()

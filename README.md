@@ -5,8 +5,9 @@ A deterministic command-line tool that verifies npm packages **before** you inst
 AI assistants sometimes suggest packages or versions that do not exist, imports that the package does not export, outdated APIs, or dependencies with known advisories. `depverify` is a verification layer between "the AI wrote it" and `npm install`.
 
 - No AI/LLM calls, no API keys, no account, no backend, no database server. Every decision is made by deterministic rules.
-- Read-only. It never installs, never runs package code or lifecycle scripts, never edits your `package.json` or lockfile.
-- Public npm registry only (v0.1).
+- Read-only by default. It never runs package code. Only `add` and `fix --write` install (with lifecycle scripts disabled).
+- npm (public or private via `--use-npmrc`); basic PyPI checks.
+- New in 0.2.0: `add`, `fix`, `mcp`, changed-only scans, a GitHub Action, pnpm/yarn lockfiles, license and new-release policy, provenance verification. See [docs/features.md](docs/features.md).
 
 > `depverify` reduces risk; it does **not** prove a package is safe. See [limitations](docs/limitations.md).
 
@@ -29,7 +30,7 @@ AI assistants sometimes suggest packages or versions that do not exist, imports 
 
 ## Requirements
 
-Node.js **22, 24 or 26** (the current LTS lines; minimum 22).
+Node.js **22.22.2+, 24.15+ or 26+**.
 
 ## Install
 

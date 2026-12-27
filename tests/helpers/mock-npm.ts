@@ -189,7 +189,8 @@ export class MockNpm {
       created: '2015-01-01T00:00:00.000Z',
       modified: new Date().toISOString(),
     };
-    for (const [ver, v] of Object.entries(pkg.versions)) time[ver] = v.published ?? new Date().toISOString();
+    for (const [ver, v] of Object.entries(pkg.versions))
+      time[ver] = v.published ?? '2020-01-01T00:00:00.000Z';
     return json({ name, 'dist-tags': { latest, ...(pkg.tags ?? {}) }, versions, time });
   };
 

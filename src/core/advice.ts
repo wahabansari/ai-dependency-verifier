@@ -32,7 +32,14 @@ export async function collectRecommendations(
   const mode = ctx.opts.alternatives;
   if (mode === 'never') return { recommendations: [], notes: [] };
 
-  const eligible = packages.filter((p) => p.direct && p.version && p.status !== 'SKIPPED');
+  const eligible = packages.filter(
+    (p) =>
+      p.direct &&
+      p.version &&
+      p.status !== 'SKIPPED' &&
+      !p.name.startsWith('pypi:') &&
+      !ctx.registry.isPrivate(p.name),
+  );
   let chosen: { pkg: PackageResult; triggers: string[] }[];
   let skipped = 0;
   if (command === 'verify' || mode === 'always') {

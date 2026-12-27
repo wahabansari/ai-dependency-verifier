@@ -1,6 +1,14 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.2.0 (unreleased)
+
+- Added: `add`, `fix`, `mcp`, `scan --changed-only`, GitHub Action, pnpm/yarn lockfiles, `--use-npmrc`, `--verify-provenance`, basic PyPI `verify`, new-release cooldown and license policy.
+- Changed: `guard` also checks `package.json` edits; `init` has `--mcp`.
+- **Breaking:** requires Node.js 22.22.2+, 24.15+ or 26+ (needed by `sigstore` 5).
+
+See [docs/features.md](docs/features.md).
+
+## 0.1.0
 
 First version.
 

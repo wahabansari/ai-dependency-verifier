@@ -1,3 +1,6 @@
+import { authHeaderFor, type NpmrcConfig } from '../registry/npmrc.js';
+import path from 'node:path';
+import { sigstoreVerifier, type BundleVerifier } from '../security/provenance-verify.js';
 import { FileCache } from '../cache/cache.js';
 import type { FailOn } from './types.js';
 import { OsvClient, OSV_BASE } from '../security/osv-client.js';
@@ -20,6 +23,10 @@ export interface RunOptions {
   alternatives: 'auto' | 'always' | 'never';
   source?: string;
   codeFile?: string;
+  /** Scan only dependencies that differ from this git ref. */
+  changedSince?: string;
+  /** Cryptographically verify provenance attestations with Sigstore. */
+  verifyProvenance?: boolean;
 }
 
 export interface Context {
@@ -32,6 +39,7 @@ export interface Context {
   log: Logger;
   limits: TarballLimits;
   toolVersion: string;
+  bundleVerifier: BundleVerifier;
   /** Names of the external services contacted, for the report's source list. */
   contacted: Set<string>;
 }
@@ -45,6 +53,9 @@ export interface ContextOverrides {
   limits?: Partial<TarballLimits>;
   retries?: number;
   log?: Logger;
+  /** Private registries, from --use-npmrc. */
+  npmrc?: NpmrcConfig;
+  bundleVerifier?: BundleVerifier;
 }
 
 export const DEFAULT_RUN_OPTIONS: RunOptions = {
@@ -75,6 +86,7 @@ export function createContext(
     cache,
     logger: log,
     userAgent: `depverify/${toolVersion}`,
+    ...(overrides.npmrc ? { authFor: (url: string) => authHeaderFor(overrides.npmrc!, url) } : {}),
     ...(overrides.fetchImpl ? { fetchImpl: overrides.fetchImpl } : {}),
     ...(overrides.sleep ? { sleep: overrides.sleep } : {}),
   });
@@ -85,10 +97,18 @@ export function createContext(
     http,
     cache,
     log,
-    registry: new RegistryClient(http, ttlMs, overrides.registryUrl ?? DEFAULT_REGISTRY),
+    registry: new RegistryClient(
+      http,
+      ttlMs,
+      overrides.registryUrl ?? overrides.npmrc?.registry ?? DEFAULT_REGISTRY,
+      overrides.npmrc?.scopes,
+    ),
     osv: new OsvClient(http, overrides.osvUrl ?? OSV_BASE, ttlMs, Math.min(full.concurrency, 6)),
     limits: { ...DEFAULT_TARBALL_LIMITS, ...overrides.limits },
     toolVersion,
+    bundleVerifier:
+      overrides.bundleVerifier ??
+      sigstoreVerifier(path.join(overrides.cacheDir ?? defaultCacheDir(), 'sigstore-tuf')),
     contacted: new Set(),
   };
 }

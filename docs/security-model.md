@@ -29,6 +29,8 @@
 | `api.osv.dev`        | verify, scan, doctor        | JSON with `{package:{name,ecosystem:"npm"}, version}` and advisory ids  |
 | `api.npmjs.org`      | only for typosquat suspects | package name                                                            |
 
+Optional features add: `pypi.org` (`pypi:` specs), `tuf-repo-cdn.sigstore.dev` (`--verify-provenance`) and your own registries (`--use-npmrc`, which also sends your user-file token to the matching host only). `add` and `fix --write` run your package manager, which makes its own connections and changes your project.
+
 Requests carry `User-Agent: depverify/<version>`. Nothing else is sent: no source code, file paths, project names, or environment. `--offline` opens no sockets.
 
 ## Files written by depverify

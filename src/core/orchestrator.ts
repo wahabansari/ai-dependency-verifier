@@ -1,4 +1,5 @@
 import { collectRecommendations } from './advice.js';
+import { ageFindings, licenseFindings } from './checks-policy.js';
 import path from 'node:path';
 import semver from 'semver';
 import { DepverifyError, errorMessage } from './errors.js';
@@ -19,7 +20,10 @@ import { applyPolicy, decide, finalizePackages, summarize } from '../policy/engi
 import { type ImportRef, splitSpecifier } from '../parser/imports.js';
 import { parsePackageSpec, type ParsedSpec } from '../parser/package-spec.js';
 import { declaredDependencies, readProjectPackageJson } from '../parser/package-json.js';
-import { readPackageLock, type LockEntry } from '../parser/package-lock.js';
+import type { LockEntry } from '../parser/package-lock.js';
+import { loadBaseline } from './changed.js';
+import { verifyPypi } from './pypi.js';
+import { readAnyLock } from '../parser/other-locks.js';
 import { scanSource } from '../parser/source-scanner.js';
 import { mapLimit } from '../utils/concurrency.js';
 import { pathExists } from '../utils/filesystem.js';
@@ -28,7 +32,7 @@ type RegistrySpec = Extract<ParsedSpec, { kind: 'registry' }>;
 
 const NOT_CHECKED_BASE = [
   "Package code is never executed: runtime behaviour, malware and obfuscated payloads are outside this tool's scope.",
-  'Provenance attestations are reported when advertised but their Sigstore bundles are not cryptographically verified.',
+  'Provenance attestations are only cryptographically verified with --verify-provenance.',
   'Dynamic exports and non-literal imports cannot be confirmed statically and are reported as UNKNOWN.',
   'An empty OSV result means "no known advisory", not "safe".',
 ];
@@ -72,15 +76,17 @@ async function verifyResolved(
         package: r.name,
         version: r.version,
         description:
-          'The integrity recorded in package-lock.json differs from what the registry now serves for this version.',
+          'The integrity recorded in the lockfile differs from what the registry now serves for this version.',
         evidence: [`lockfile: ${opts.lockIntegrity}`, `registry: ${manifest.dist.integrity}`],
-        source: 'package-lock.json vs npm registry',
+        source: 'lockfile vs npm registry',
         recommendation: 'Do not install. Investigate before regenerating the lockfile.',
       }),
     );
   }
   findings.push(...(await identityFindings(manifest, ctx)));
   findings.push(...(await signatureFindings(manifest, ctx)));
+  findings.push(...(await ageFindings(r.name, r.version, ctx)));
+  findings.push(...licenseFindings(manifest, ctx));
   let scripts = manifest.scripts;
   let files: Map<string, string> | undefined;
   if (opts.downloadTarball) {
@@ -190,7 +196,9 @@ async function buildReport(
 export async function runVerify(rawSpecs: string[], ctx: Context): Promise<Report> {
   if (rawSpecs.length === 0)
     throw new DepverifyError('Provide at least one package spec, e.g. "lodash@4.17.21".', 'usage');
-  const parsed = rawSpecs.map((s) => parsePackageSpec(s));
+  const isPypi = (s: string) => s.startsWith('pypi:');
+  const pypi = await mapLimit(rawSpecs.filter(isPypi), ctx.opts.concurrency, (s) => verifyPypi(s, ctx));
+  const parsed = rawSpecs.filter((s) => !isPypi(s)).map((s) => parsePackageSpec(s));
   const { refs, notes } = await loadRefs(ctx);
   const sourceNotes = notes.length ? [`Source analysis: ${notes.join('; ')}`] : [];
 
@@ -233,7 +241,7 @@ export async function runVerify(rawSpecs: string[], ctx: Context): Promise<Repor
   const registryResolved = results
     .filter((r) => r.pkg.version)
     .map((r) => ({ name: r.pkg.name, version: r.pkg.version as string, direct: true }));
-  const findings = results.flatMap((r) => r.findings);
+  const findings = [...results, ...pypi].flatMap((r) => r.findings);
   const singleScope = registryResolved.length === 1 ? registryResolved[0]!.name : '(requested packages)';
   const vuln = await scanVulnerabilities(registryResolved, ctx, singleScope);
   findings.push(...vuln.findings);
@@ -242,12 +250,17 @@ export async function runVerify(rawSpecs: string[], ctx: Context): Promise<Repor
     'verify',
     rawSpecs.join(' '),
     ctx,
-    results.map((r) => r.pkg),
+    [...results, ...pypi].map((r) => r.pkg),
     findings,
     {
       notChecked: [
         'Only the requested package(s) were checked for advisories; their transitive dependencies were not scanned. Use "depverify scan" on a project with a lockfile.',
         ...sourceNotes,
+        ...(pypi.length
+          ? [
+              'PyPI: only existence, version, yanked, age and advisories are checked; no file, signature, license or dependency checks.',
+            ]
+          : []),
       ],
       ...(vuln.queriedAt ? { queriedAt: vuln.queriedAt } : {}),
       stats: { packagesRequested: rawSpecs.length, vulnerabilityQueries: vuln.packagesQueried },
@@ -273,7 +286,8 @@ function isDirectLockEntry(e: LockEntry, declared: Set<string>): boolean {
 export async function runScan(ctx: Context): Promise<Report> {
   const cwd = path.resolve(ctx.opts.cwd);
   const pkgJson = await readProjectPackageJson(cwd);
-  const lock = await readPackageLock(cwd);
+  const lock = await readAnyLock(cwd, declaredDependencies(pkgJson));
+  const lockName = lock?.source ?? 'package-lock.json';
   const declared = declaredDependencies(pkgJson).filter((d) => d.section !== 'peerDependencies');
   const declaredNames = new Set(declared.map((d) => d.name));
   const findings: Finding[] = [];
@@ -344,9 +358,9 @@ export async function runScan(ctx: Context): Promise<Report> {
               status: 'WARN',
               severity: 'medium',
               package: d.name,
-              description: `package.json declares ${d.name}@${d.range} but package-lock.json has no matching entry.`,
+              description: `package.json declares ${d.name}@${d.range} but ${lockName} has no matching entry.`,
               evidence: [],
-              source: 'package.json vs package-lock.json',
+              source: `package.json vs ${lockName}`,
               recommendation: 'Run "npm install" to refresh the lockfile.',
             }),
           );
@@ -368,7 +382,7 @@ export async function runScan(ctx: Context): Promise<Report> {
             version: entry.version,
             description: `Locked version ${entry.version} does not satisfy package.json range "${d.range}".`,
             evidence: [],
-            source: 'package.json vs package-lock.json',
+            source: `package.json vs ${lockName}`,
             recommendation: 'Run "npm install" to refresh the lockfile.',
           }),
         );
@@ -385,13 +399,28 @@ export async function runScan(ctx: Context): Promise<Report> {
         severity: 'medium',
         package: projectName,
         description:
-          'No package-lock.json: only direct dependencies resolved from their ranges today can be checked; transitive dependencies and your actual installed versions are not covered.',
+          'No lockfile (package-lock.json, pnpm-lock.yaml or yarn.lock): only direct dependencies resolved from their ranges today can be checked; transitive dependencies and your actual installed versions are not covered.',
         evidence: [],
         source: 'project',
-        recommendation: 'Commit a package-lock.json and re-run the scan.',
+        recommendation: 'Commit a lockfile and re-run the scan.',
       }),
     );
     for (const d of declared) direct.push({ ...d });
+  }
+
+  // Names that are declared, captured before --changed-only narrows the lists.
+  const directNames = new Set(direct.map((d) => d.name));
+  if (ctx.opts.changedSince) {
+    const base = await loadBaseline(cwd, ctx.opts.changedSince);
+    const unchanged = (name: string, version: string) => base.locked.has(`${name}@${version}`);
+    const changed = direct.filter(
+      (d) =>
+        base.declared.get(d.name) !== d.range ||
+        (d.lock !== undefined && !unchanged(d.lock.name, d.lock.version)),
+    );
+    direct.splice(0, direct.length, ...changed);
+    graph.splice(0, graph.length, ...graph.filter((g) => !unchanged(g.name, g.version)));
+    stats.changedDependencies = direct.length;
   }
 
   ctx.log.info(
@@ -448,7 +477,6 @@ export async function runScan(ctx: Context): Promise<Report> {
   }
 
   // Imports of packages that are not direct dependencies
-  const directNames = new Set(direct.map((d) => d.name));
   const undeclared = [...importedNames].filter((n) => !directNames.has(n));
   const undeclaredResults = await mapLimit(
     undeclared,
@@ -527,6 +555,9 @@ export async function runScan(ctx: Context): Promise<Report> {
       'Transitive dependencies: advisories (OSV) were checked, but their tarballs were not downloaded or inspected.',
       'Direct dependencies: tarballs are downloaded only when your source imports them or they define install scripts; others get metadata, signature and lockfile-integrity checks.',
       ...noteLines,
+      ...(ctx.opts.changedSince
+        ? [`--changed-only: dependencies unchanged since ${ctx.opts.changedSince} were NOT checked.`]
+        : []),
     ],
     stats,
     ...(vuln.queriedAt ? { queriedAt: vuln.queriedAt } : {}),

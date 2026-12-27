@@ -1,6 +1,6 @@
 # Installation
 
-Requires Node.js 22, 24 or 26.
+Requires Node.js 22.22.2+, 24.15+ or 26+.
 
 ## From source
 

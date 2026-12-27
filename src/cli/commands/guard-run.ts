@@ -1,6 +1,7 @@
 import type { Context } from '../../core/context.js';
 import { runVerify } from '../../core/orchestrator.js';
-import { decideGuard, extractPackages } from './guard.js';
+import { decideGuard, extractPackages, type ExtractedPackages } from './guard.js';
+import { EDIT_TOOLS, type EditInput } from './guard-edit.js';
 
 export const GUARD_EXIT = { allow: 0, error: 1, deny: 2 } as const;
 const SHELL_TOOLS = new Set(['Bash', 'PowerShell']);
@@ -11,7 +12,7 @@ export interface GuardIO {
 }
 
 /** Pull the command out of a Claude Code PreToolUse hook payload. */
-export function commandFromHookInput(raw: string): { command?: string; skip: boolean } {
+export function commandFromHookInput(raw: string): { command?: string; edit?: EditInput; skip: boolean } {
   let data: unknown;
   try {
     data = JSON.parse(raw);
@@ -21,7 +22,9 @@ export function commandFromHookInput(raw: string): { command?: string; skip: boo
     );
   }
   if (!data || typeof data !== 'object') throw new Error('hook payload is not an object.');
-  const d = data as { tool_name?: unknown; tool_input?: { command?: unknown } };
+  const d = data as { tool_name?: unknown; tool_input?: EditInput & { command?: unknown } };
+  if (typeof d.tool_name === 'string' && EDIT_TOOLS.has(d.tool_name))
+    return typeof d.tool_input?.file_path === 'string' ? { edit: d.tool_input, skip: false } : { skip: true };
   if (typeof d.tool_name === 'string' && !SHELL_TOOLS.has(d.tool_name)) return { skip: true };
   const cmd = d.tool_input?.command;
   return typeof cmd === 'string' ? { command: cmd, skip: false } : { skip: true };
@@ -33,7 +36,14 @@ export function commandFromHookInput(raw: string): { command?: string; skip: boo
  * so a broken guard never freezes the assistant; they are always printed to stderr.
  */
 export async function runGuard(command: string, ctx: Context, io: GuardIO): Promise<number> {
-  const { specs, ignored } = extractPackages(command);
+  return guardPackages(extractPackages(command), ctx, io);
+}
+
+export async function guardPackages(
+  { specs, ignored }: ExtractedPackages,
+  ctx: Context,
+  io: GuardIO,
+): Promise<number> {
   if (specs.length === 0) return GUARD_EXIT.allow;
   try {
     const report = await runVerify(specs, ctx);

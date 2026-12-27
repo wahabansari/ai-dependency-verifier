@@ -31,6 +31,19 @@ Default status/severity per rule. "Policy" shows what `.depverifyrc.json` can ch
 | `spec.unsupported`                                             | SKIPPED                                                                |                                                                | git/file/workspace/URL dependency                                        |
 | `service.unavailable` / `service.offline-miss`                 | UNKNOWN (incomplete)                                                   |                                                                | HTTP 429/5xx, network, invalid response / offline cache miss             |
 
+## Rules added in 0.2.0
+
+| Rule                    | Result                 | Policy                                                |
+| ----------------------- | ---------------------- | ----------------------------------------------------- |
+| `identity.new-package`  | WARN high              | `minPackageAgeDays`, `cooldownAction`                 |
+| `version.too-new`       | WARN medium            | `minVersionAgeDays`, `cooldownAction`                 |
+| `license.denied`        | WARN medium            | `allowedLicenses`, `blockedLicenses`, `licenseAction` |
+| `provenance.verified`   | PASS                   | only with `--verify-provenance`                       |
+| `provenance.invalid`    | BLOCK critical (fixed) | only with `--verify-provenance`                       |
+| `provenance.unverified` | UNKNOWN                | only with `--verify-provenance`                       |
+| `vuln.skipped-private`  | UNKNOWN                | only with `--use-npmrc`                               |
+| `version.yanked`        | WARN high              | PyPI only                                             |
+
 ## Policy file keys
 
 `vulnBlockSeverity` (`critical|high|moderate|low|none`), `unknownSeverityVuln` (`warn|block`), `lifecycleScripts` (`warn|info`), `suspiciousScripts` (`warn|block`), `missingProvenance` (`info|warn`), `typosquat` (`warn|info`), `undeclaredImport` (`warn|block`), `allowScripts` (package names), `ignoreAdvisories` (OSV/GHSA/CVE ids; still listed as suppressed), `popularPackages` (extra typosquat references), `cacheTtlSeconds`. Unknown keys are rejected (exit 2).

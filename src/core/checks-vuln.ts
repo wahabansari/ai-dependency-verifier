@@ -43,14 +43,30 @@ export async function scanVulnerabilities(
 ): Promise<VulnScan> {
   const unique = new Map<string, VulnTarget>();
   for (const t of targets) if (!unique.has(`${t.name}@${t.version}`)) unique.set(`${t.name}@${t.version}`, t);
-  const list = [...unique.values()];
-  if (list.length === 0) return { findings: [], packagesQueried: 0 };
+  // Private package names are never sent to the public advisory database.
+  const hidden = [...unique.values()].filter((t) => ctx.registry.isPrivate(t.name));
+  const skipped = hidden.map((t) =>
+    makeFinding({
+      rule: 'vuln.skipped-private',
+      check: 'Known Vulnerabilities',
+      status: 'UNKNOWN',
+      severity: 'low',
+      package: t.name,
+      version: t.version,
+      description:
+        'Package comes from a private registry: its name was not sent to OSV, so advisories were not checked.',
+      evidence: [ctx.registry.baseFor(t.name)],
+      source: 'configuration',
+    }),
+  );
+  const list = [...unique.values()].filter((t) => !ctx.registry.isPrivate(t.name));
+  if (list.length === 0) return { findings: skipped, packagesQueried: 0 };
   ctx.contacted.add('OSV.dev');
   try {
     const batch = await ctx.osv.queryBatch(list.map((t) => ({ name: t.name, version: t.version })));
     const allIds = batch.ids.flat();
     const details = allIds.length ? await ctx.osv.details(allIds) : new Map();
-    const findings: Finding[] = [];
+    const findings: Finding[] = [...skipped];
     let withAdvisories = 0;
     list.forEach((t, i) => {
       const ids = batch.ids[i] ?? [];

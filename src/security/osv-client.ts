@@ -10,6 +10,8 @@ const MAX_PAGES = 5;
 export interface OsvQuery {
   name: string;
   version: string;
+  /** OSV ecosystem; npm when omitted. */
+  ecosystem?: string;
 }
 
 const BatchResponse = z.object({
@@ -81,7 +83,7 @@ export class OsvClient {
       for (let page = 0; page < MAX_PAGES && pending.length > 0; page++) {
         const body = {
           queries: pending.map(({ q, token }) => ({
-            package: { name: q.name, ecosystem: 'npm' },
+            package: { name: q.name, ecosystem: q.ecosystem ?? 'npm' },
             version: q.version,
             ...(token ? { page_token: token } : {}),
           })),

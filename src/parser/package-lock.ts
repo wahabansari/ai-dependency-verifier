@@ -23,6 +23,8 @@ export interface LockEntry {
 export interface ParsedLock {
   lockfileVersion: number;
   entries: LockEntry[];
+  /** File the entries were read from. */
+  source?: string;
   /** Root `dependencies`-style declarations found in the lockfile root (v2/v3). */
   rootDeclared: Record<string, string>;
 }

@@ -8,6 +8,7 @@ export const IMMUTABLE_RULES = new Set([
   'version.invalid',
   'integrity.mismatch',
   'signature.invalid',
+  'provenance.invalid',
   'tarball.unsafe',
   'import.incompatible',
 ]);
@@ -34,6 +35,11 @@ export function overrideFor(f: Finding, policy: Policy): Override | undefined {
       return policy.missingProvenance === 'warn' ? { status: 'WARN', severity: 'low' } : undefined;
     case 'identity.typosquat':
       return policy.typosquat === 'info' ? { status: 'PASS', severity: 'info' } : undefined;
+    case 'identity.new-package':
+    case 'version.too-new':
+      return policy.cooldownAction === 'block' ? { status: 'BLOCK', severity: 'high' } : undefined;
+    case 'license.denied':
+      return policy.licenseAction === 'block' ? { status: 'BLOCK', severity: 'high' } : undefined;
     case 'import.undeclared':
       return policy.undeclaredImport === 'block' ? { status: 'BLOCK', severity: 'high' } : undefined;
     default:

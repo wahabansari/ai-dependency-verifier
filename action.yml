@@ -1,0 +1,60 @@
+name: depverify
+description: Verify new and changed npm dependencies of a pull request with ai-dependency-verifier.
+branding:
+  icon: shield
+  color: blue
+inputs:
+  version:
+    description: ai-dependency-verifier version to run (needs 0.2.0 or newer)
+    default: latest
+  working-directory:
+    description: project directory
+    default: .
+  base:
+    description: git ref to compare with; empty means the pull request base (full scan outside pull requests)
+    default: ''
+  fail-on:
+    description: block | warn | unknown
+    default: block
+  comment:
+    description: 'post the report as a pull request comment (needs pull-requests write permission)'
+    default: 'false'
+  github-token:
+    description: token used for the comment
+    default: ${{ github.token }}
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 24
+    - shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        DV_VERSION: ${{ inputs.version }}
+        DV_BASE: ${{ inputs.base }}
+        DV_PR_BASE: ${{ github.base_ref }}
+        DV_FAIL_ON: ${{ inputs.fail-on }}
+        DV_COMMENT: ${{ inputs.comment }}
+        DV_PR: ${{ github.event.pull_request.number }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        project="$(pwd)"
+        base="$DV_BASE"
+        if [ -z "$base" ] && [ -n "$DV_PR_BASE" ]; then base="origin/$DV_PR_BASE"; fi
+        args=(scan --cwd "$project" --fail-on "$DV_FAIL_ON")
+        if [ -n "$base" ]; then args+=(--changed-only --base "$base"); fi
+        report="$RUNNER_TEMP/depverify-report.txt"
+        set +e
+        # Run npx outside the checkout so the project cannot shadow the tool or redirect its registry.
+        (cd "$RUNNER_TEMP" && npx --yes "ai-dependency-verifier@$DV_VERSION" "${args[@]}") > "$report"
+        code=$?
+        cat "$report"
+        body="$RUNNER_TEMP/depverify-comment.md"
+        { echo '### depverify'; echo '~~~~~~'; head -c 60000 "$report"; echo; echo '~~~~~~'; } > "$body"
+        cat "$body" >> "$GITHUB_STEP_SUMMARY"
+        if [ "$DV_COMMENT" = "true" ] && [ -n "$DV_PR" ]; then
+          gh pr comment "$DV_PR" --body-file "$body" || echo "::warning::could not comment on the pull request"
+        fi
+        exit $code

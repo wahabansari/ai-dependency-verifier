@@ -1,6 +1,6 @@
 # Limitations
 
-- npm public registry only. No private registries/auth, no Git/file/URL/workspace dependencies (reported `SKIPPED`).
+- No Git/file/URL/workspace dependencies (reported `SKIPPED`). Private registries need `--use-npmrc`; PyPI checks are basic. See [features.md](features.md).
 - A scan is not malware analysis. Script heuristics are regexes; obfuscated payloads inside regular package files are out of scope.
 - Provenance (Sigstore) is advertised-only; `npm audit signatures` is not run (it needs installed dependencies and this tool never installs).
 - Import checks are static. Dynamic `module.exports`, generated files, declaration merging via other packages, `typesVersions` ranges beyond a "latest TypeScript" assumption, and conditional exports with custom conditions yield `UNKNOWN`. Types from `@types/*` packages are not consulted.

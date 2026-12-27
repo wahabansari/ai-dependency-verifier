@@ -1,6 +1,6 @@
 {
   "name": "ai-dependency-verifier",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Verify npm packages recommended by AI coding assistants: existence, versions, integrity, imports, advisories, scripts.",
   "type": "module",
   "bin": {
@@ -23,7 +23,7 @@
     "docs"
   ],
   "engines": {
-    "node": ">=22"
+    "node": "^22.22.2 || ^24.15.0 || >=26.0.0"
   },
   "license": "Apache-2.0",
   "keywords": [
@@ -54,7 +54,9 @@
     "commander": "^15.1.0",
     "npm-package-arg": "^14.0.0",
     "semver": "^7.8.6",
+    "sigstore": "^5.0.3",
     "typescript": "^6.0.3",
+    "yaml": "^2.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

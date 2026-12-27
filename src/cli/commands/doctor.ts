@@ -75,12 +75,17 @@ export async function runDoctor(ctx: Context, cwd: string): Promise<DoctorResult
 
   const resolved = path.resolve(cwd);
   const hasPkg = await pathExists(path.join(resolved, 'package.json'));
-  const hasLock = await pathExists(path.join(resolved, 'package-lock.json'));
+  let lockFile: string | undefined;
+  for (const f of ['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock'])
+    if (await pathExists(path.join(resolved, f))) {
+      lockFile = f;
+      break;
+    }
   const hasCfg = await pathExists(path.join(resolved, CONFIG_FILE));
   checks.push({
     name: 'Project',
     ok: true,
-    detail: `${resolved}: package.json ${hasPkg ? 'found' : 'not found'}, package-lock.json ${hasLock ? 'found' : 'not found'}, ${CONFIG_FILE} ${hasCfg ? 'found' : 'not found (defaults)'}`,
+    detail: `${resolved}: package.json ${hasPkg ? 'found' : 'not found'}, lockfile ${lockFile ?? 'not found'}, ${CONFIG_FILE} ${hasCfg ? 'found' : 'not found (defaults)'}`,
     kind: 'info',
   });
 

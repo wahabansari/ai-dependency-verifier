@@ -3,8 +3,11 @@
 ```
 depverify [options] <command>
 
-Commands: verify <specs...> | scan | doctor | guard | init
+Commands: verify <specs...> | scan | add <specs...> | fix | mcp | doctor | guard | init
+scan: --changed-only --base <ref>     add: -D --yes --dry-run --run-scripts
+fix:  --write --allow-major           (details: features.md)
 Global options (may appear after the command):
+  --use-npmrc  --verify-provenance
   --cwd <dir>  --format <terminal|json|sarif>  --output <file>
   --source <path>  --code-file <file>  --offline  --no-cache
   --verbose  --quiet  --timeout <seconds>  --max-concurrency <n>

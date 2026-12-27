@@ -9,6 +9,8 @@ import { repositoryUrl } from '../registry/metadata.js';
 import { resolveVersion, type Resolution } from '../registry/versions.js';
 import type { ParsedSpec } from '../parser/package-spec.js';
 import { inspectProvenance, verifyRegistrySignature } from '../security/provenance.js';
+import { verifyProvenance, type ProvenanceVerdict } from '../security/provenance-verify.js';
+import { errorMessage } from './errors.js';
 
 type RegistrySpec = Extract<ParsedSpec, { kind: 'registry' }>;
 
@@ -30,7 +32,7 @@ export async function resolveRegistrySpec(
   } catch (err) {
     return { findings: [serviceFinding(err, spec.name, 'Package existence check')] };
   }
-  const src = `${ctx.registry.base}/${spec.name.replace('/', '%2F')}`;
+  const src = `${ctx.registry.baseFor(spec.name)}/${spec.name.replace('/', '%2F')}`;
   if (!packument) {
     return {
       findings: [
@@ -195,7 +197,7 @@ export async function signatureFindings(manifest: VersionManifest, ctx: Context)
   let keys;
   if ((dist?.signatures?.length ?? 0) > 0) {
     try {
-      keys = await ctx.registry.keys();
+      keys = await ctx.registry.keys(ctx.registry.baseFor(manifest.name));
     } catch {
       keys = undefined;
     }
@@ -253,7 +255,9 @@ export async function signatureFindings(manifest: VersionManifest, ctx: Context)
     );
   }
   const prov = inspectProvenance(dist);
-  if (prov.state === 'PRESENT_NOT_VERIFIED') {
+  if (prov.state === 'PRESENT_NOT_VERIFIED' && ctx.opts.verifyProvenance) {
+    out.push(await provenanceFinding(manifest, prov.url!, ctx));
+  } else if (prov.state === 'PRESENT_NOT_VERIFIED') {
     out.push(
       makeFinding({
         rule: 'provenance.present',
@@ -291,6 +295,58 @@ export async function signatureFindings(manifest: VersionManifest, ctx: Context)
     );
   }
   return out;
+}
+
+async function provenanceFinding(manifest: VersionManifest, url: string, ctx: Context): Promise<Finding> {
+  const { name, version } = manifest;
+  const base = {
+    package: name,
+    version,
+    check: 'Provenance',
+    source: 'npm attestations + Sigstore',
+    reference: 'https://docs.npmjs.com/generating-provenance-statements/',
+  };
+  let verdict: ProvenanceVerdict;
+  try {
+    // The attestation URL comes from registry metadata, so it must stay on the registry host.
+    const target = new URL(url);
+    if (target.protocol !== 'https:' || target.host !== ctx.registry.hostFor(name))
+      throw new Error(`attestation URL is not on the registry host: ${target.host}`);
+    ctx.contacted.add('npm attestations');
+    ctx.contacted.add('Sigstore trust root (tuf-repo-cdn.sigstore.dev)');
+    const res = await ctx.http.json(url, { cacheKey: `attestation:${url}`, ttlMs: 24 * 3_600_000 });
+    verdict = await verifyProvenance(res.data, name, version, manifest.dist?.integrity, ctx.bundleVerifier);
+  } catch (err) {
+    verdict = { state: 'UNKNOWN', detail: errorMessage(err) };
+  }
+  if (verdict.state === 'VERIFIED')
+    return makeFinding({
+      ...base,
+      rule: 'provenance.verified',
+      status: 'PASS',
+      severity: 'info',
+      description:
+        'Provenance verified: it was signed by the identity below for this exact tarball. That says where it was built, not that the code is safe.',
+      evidence: ['state: VERIFIED', `signer: ${verdict.identity}`, `issuer: ${verdict.issuer}`],
+    });
+  if (verdict.state === 'INVALID')
+    return makeFinding({
+      ...base,
+      rule: 'provenance.invalid',
+      status: 'BLOCK',
+      severity: 'critical',
+      description: 'The provenance attestation does not verify for this package.',
+      evidence: [verdict.detail],
+      recommendation: 'Do not install until the publisher or registry explains this.',
+    });
+  return makeFinding({
+    ...base,
+    rule: 'provenance.unverified',
+    status: 'UNKNOWN',
+    severity: 'low',
+    description: 'Provenance is advertised but could not be verified.',
+    evidence: [verdict.detail],
+  });
 }
 
 export function scriptFindings(
