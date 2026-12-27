@@ -1,204 +1,207 @@
-# AI Dependency Verifier (`depverify`)
+# depverify
 
-A deterministic command-line tool that verifies npm packages **before** you install or use them, aimed at dependencies recommended by AI coding assistants (Claude Code, Cursor, Copilot, ...).
+**Check a package before you install it.**
 
-AI assistants sometimes suggest packages or versions that do not exist, imports that the package does not export, outdated APIs, or dependencies with known advisories. `depverify` is a verification layer between "the AI wrote it" and `npm install`.
+AI coding assistants sometimes suggest packages that do not exist, versions that were never published, or functions a library does not have. Attackers can register those invented names and fill them with harmful code. `depverify` checks every suggestion against the real registry and security data, and tells you whether it is safe to go ahead.
 
-- No AI/LLM calls, no API keys, no account, no backend, no database server. Every decision is made by deterministic rules.
-- Read-only by default. It never runs package code. Only `add` and `fix --write` install (with lifecycle scripts disabled).
-- npm (public or private via `--use-npmrc`); basic PyPI checks.
-- New in 0.2.0: `add`, `fix`, `mcp`, changed-only scans, a GitHub Action, pnpm/yarn lockfiles, license and new-release policy, provenance verification. See [docs/features.md](docs/features.md).
+- **No AI, no API key, no account.** Results come from fixed rules and public data.
+- **Safe to run.** It never executes package code. Your project changes only when you ask for it (`add`, `fix --write`, `init --write`).
+- **Honest.** If something cannot be checked, it says `UNKNOWN`. It never counts that as a pass.
 
-> `depverify` reduces risk; it does **not** prove a package is safe. See [limitations](docs/limitations.md).
+## Quick start
 
-## What it checks
-
-| Check                       | How                                                                                                 |
-| --------------------------- | --------------------------------------------------------------------------------------------------- |
-| Package exists              | npm registry `GET /{name}` (404 → BLOCK)                                                            |
-| Version exists / resolution | exact versions, ranges, dist-tags; tells you which version was chosen and how                       |
-| Deprecation                 | registry metadata                                                                                   |
-| Tarball integrity           | SHA-512 (or legacy SHA-1) SRI of the downloaded tarball vs. registry metadata                       |
-| Registry signature          | ECDSA signature over `name@version:integrity` verified with the registry's published keys           |
-| Provenance                  | reported as `PRESENT_NOT_VERIFIED` or `NOT_AVAILABLE` (the Sigstore bundle is **not** verified)     |
-| Archive safety              | bounded, in-memory inspection; path traversal, absolute paths, links, size/file-count limits        |
-| Install scripts             | lists `preinstall`/`install`/`postinstall`/`prepare`/...; heuristic flags (labelled as heuristics)  |
-| Manifest confusion          | registry manifest vs. the `package.json` inside the tarball                                         |
-| Imports / API               | do `import { x } from "pkg"`, `require`, `import()` and subpaths exist in the real package version? |
-| Known vulnerabilities       | OSV.dev batch query for the whole lockfile graph (transitive included)                              |
-| Identity heuristics         | possible typosquats of popular package names (warning only)                                         |
-
-## Requirements
-
-Node.js **22.22.2+, 24.15+ or 26+**.
-
-## Install
-
-**A. From source (development)**
+You need Node.js **22.22.2+, 24.15+ or 26+**.
 
 ```bash
-git clone <repository-url>
-cd ai-dependency-verifier
-npm ci --ignore-scripts
-npm run build
-npm link
-depverify --help
-depverify doctor
-depverify verify lodash@4.17.21
+npm install -g ai-dependency-verifier
+depverify verify express
 ```
 
-**B. From npm (after the package is published)**
+The package is called `ai-dependency-verifier`; the command is `depverify`.
+
+To try it without installing:
 
 ```bash
-npm install -g ai-dependency-verifier   # final name must be confirmed at publish time
-depverify verify express@4.21.2
-depverify scan
+npx ai-dependency-verifier verify express
 ```
 
-**C. Without installing globally**
+## Example
 
 ```bash
-npx --yes ai-dependency-verifier scan
-# or as a dev dependency of a project
-npm install -D ai-dependency-verifier
-npx depverify scan
+depverify verify totally-made-up-pkg-qx91
 ```
 
-Method C (`npx`) or a dev dependency is recommended for most developers: the version is pinned per project.
+```text
+[BLOCK] Package Existence
 
-## Usage
+Package: totally-made-up-pkg-qx91
+
+Finding:
+The npm registry did not return this package (HTTP 404). It may be
+hallucinated, misspelled, or unpublished.
+
+Recommendation:
+Do not install. Check the exact name; AI assistants sometimes invent package
+names.
+
+FINAL RESULT: BLOCKED
+```
+
+## Understanding the result
+
+| Result       | What it means                      | What to do                     |
+| ------------ | ---------------------------------- | ------------------------------ |
+| `PASSED`     | No problem found by the checks     | Go ahead                       |
+| `WARNINGS`   | Something deserves a look          | Read the warnings, then decide |
+| `BLOCKED`    | A confirmed problem                | Do not install                 |
+| `INCOMPLETE` | Some checks could not be completed | Run again, or check by hand    |
+
+A pass lowers your risk. It does **not** prove that a package is safe.
+
+## Everyday tasks
+
+| I want to...                                    | Command                                       |
+| ----------------------------------------------- | --------------------------------------------- |
+| Check a package                                 | `depverify verify zod`                        |
+| Check a specific version                        | `depverify verify zod@3.23.8`                 |
+| Check my whole project                          | `depverify scan`                              |
+| Check only what I changed since the last commit | `depverify scan --changed-only`               |
+| Check a package, then install it                | `depverify add zod`                           |
+| See which vulnerable packages can be upgraded   | `depverify fix`                               |
+| Apply the safe upgrades                         | `depverify fix --write`                       |
+| Check that AI-written imports really exist      | `depverify verify zod --code-file src/app.ts` |
+| Check a Python package                          | `depverify verify pypi:requests`              |
+| Test my setup                                   | `depverify doctor`                            |
+
+### Installing with `add` and `fix`
+
+- `add` installs the exact version it verified. It refuses blocked packages. If there are warnings, it asks you to repeat the command with `--yes`.
+- `fix` only shows a plan. `fix --write` applies upgrades within the same major version; add `--allow-major` for larger jumps.
+- Both use npm, pnpm or yarn, based on your lockfile.
+- Install scripts are switched off for safety. Some packages need them: use `add --run-scripts`.
+
+## What gets checked
+
+- **Does it exist?** The package and the version you asked for.
+- **Is it what the registry published?** File checksum, registry signature and, optionally, build provenance.
+- **Is it known to be vulnerable?** Advisories from [OSV.dev](https://osv.dev), including your indirect dependencies.
+- **Is it suspicious?** Very new releases, names that imitate popular packages, install scripts, unsafe archive contents.
+- **Does your code match it?** Imports and functions that the package does not actually provide.
+- **Is it a good choice?** Age, maintenance, license, deprecation, and healthier alternatives.
+
+`scan` understands `package-lock.json`, `pnpm-lock.yaml` and `yarn.lock`.
+
+## Use it with AI assistants
+
+`depverify` can stop an assistant from installing a bad package. Install it globally first, then run this in your project:
 
 ```bash
-# one or more packages (scoped, exact, range, dist-tag)
-depverify verify lodash@4.17.21
-depverify verify @scope/package@1.2.0
-depverify verify "react@^19" next-pkg@latest
-
-# check AI-generated imports against the real package version
-depverify verify zod@3.23.8 --code-file ./src/example.ts
-depverify verify react@19.0.0 --source ./src
-
-# scan a project (package.json, package-lock.json v1/v2/v3, source imports)
-depverify scan
-depverify scan --cwd ./my-project --format json --output report.json
-depverify scan --format sarif --output report.sarif
-
-# set up AI-assistant integration (dry run; add --write to apply)
-depverify init --claude
-
-# offline (cache only), environment check
-depverify scan --offline
-depverify doctor
+depverify init --claude          # preview the changes
+depverify init --claude --write  # apply them
 ```
 
-Quote ranges in shells that treat `^` or `*` specially (`cmd.exe`, zsh globbing).
+For Claude Code this adds a hook that checks install commands and `package.json` edits, and blocks the ones that fail.
 
-### Options
+Other options: `--cursor`, `--copilot`, `--agents` (instruction files), `--ci` (GitHub workflow), `--mcp` (MCP server) and `--all`.
 
-| Option                             | Meaning                                                                       |
-| ---------------------------------- | ----------------------------------------------------------------------------- |
-| `--cwd <dir>`                      | project directory (default: current directory)                                |
-| `--format <terminal\|json\|sarif>` | report format (default `terminal`)                                            |
-| `--output <file>`                  | write the report to a file (the directory must exist)                         |
-| `--source <path>`                  | file or directory whose imports are checked (`scan`: defaults to the project) |
-| `--code-file <file>`               | a single code file whose imports are checked                                  |
-| `--offline`                        | use only cached data; no network                                              |
-| `--no-cache`                       | neither read nor write the cache                                              |
-| `--verbose`                        | also show PASS findings and debug output on stderr                            |
-| `--quiet`                          | suppress progress and notices                                                 |
-| `--timeout <seconds>`              | per-request timeout (1-300, default 15)                                       |
-| `--max-concurrency <n>`            | parallel requests (1-32, default 6)                                           |
-| `--fail-on <block\|warn\|unknown>` | lowest status that makes the run fail (default `block`)                       |
+The **MCP server** (`depverify mcp`) lets an assistant check packages, scan a project and plan fixes. It cannot change anything.
 
-### Exit codes
+Details and limits: [AI integration](docs/ai-integration.md).
 
-| Code | Meaning                                                                   |
-| ---- | ------------------------------------------------------------------------- |
-| 0    | completed, nothing at/above `--fail-on`                                   |
-| 1    | completed with findings at/above `--fail-on` (default: one or more BLOCK) |
-| 2    | invalid arguments, project files or configuration                         |
-| 3    | an external service was unavailable, so the scan is incomplete            |
-| 4    | unexpected internal error                                                 |
+## Use it in CI
 
-`guard` uses its own protocol (the Claude Code hook contract): 0 allow, 2 deny, 1 the guard itself failed (non-blocking, fails open).
-
-Offline mode is an explicit choice, so uncached checks are UNKNOWN (result `INCOMPLETE`) but exit 0 unless you pass `--fail-on unknown`.
-
-### Reading the report
-
-Statuses: `PASS` (checks completed, nothing blocking), `WARN` (manual review), `BLOCK` (verified problem), `UNKNOWN` (evidence could not be established), `SKIPPED` (not applicable/unsupported, e.g. git dependency).
-The final result is `PASSED`, `WARNINGS`, `BLOCKED` or **`INCOMPLETE`**. `UNKNOWN` is never turned into `PASS`: a run with UNKNOWN items is reported as INCOMPLETE. Every finding carries evidence, its source and a timestamp. There is deliberately no single "security score".
-
-Details: [docs/usage.md](docs/usage.md), [docs/cli-reference.md](docs/cli-reference.md), [docs/verification-rules.md](docs/verification-rules.md).
-
-### Alternatives and package health
-
-`verify` and `scan` also show how old a package is, when it was last released, which advisories affect it, and which similar package looks healthiest, with a transparent 0-100 score and a verdict (`KEEP`, `CONSIDER`, `REPLACE`). This is advisory only and never changes the exit code. Details and limits: [docs/alternatives.md](docs/alternatives.md).
-
-```bash
-depverify verify request@2.88.2
-depverify scan --alternatives always
+```yaml
+permissions:
+  contents: read
+  pull-requests: write # needed only for comments
+steps:
+  - uses: actions/checkout@v4
+    with: { fetch-depth: 0 }
+  - uses: wahabansari/ai-dependency-verifier@Master
+    with: { comment: 'true' }
 ```
 
-### Using it with AI assistants
+On a pull request this checks only the dependencies that changed.
 
-`depverify` does not run inside the AI; the assistant (or its hook) calls it. `depverify init` sets this up and `depverify guard` is the hook that refuses installs of packages that fail verification:
+## Settings
 
-```bash
-depverify init --claude --agents --cursor --copilot --ci     # dry run
-depverify init --claude --write                              # apply: hook + skill + CLAUDE.md block
-depverify guard --command "npm install some-invented-package"; echo $?   # 2 = denied
-```
-
-Read [docs/ai-integration.md](docs/ai-integration.md) for what is enforced, what is not, and what was and was not tested.
-
-### Policy file (`.depverifyrc.json`)
+Create `.depverifyrc.json` in your project to make the rules stricter or looser:
 
 ```json
 {
   "policy": {
     "vulnBlockSeverity": "high",
-    "allowScripts": ["esbuild"],
-    "missingProvenance": "warn"
+    "minVersionAgeDays": 7,
+    "cooldownAction": "block",
+    "blockedLicenses": ["GPL-3.0-only", "AGPL-3.0-only"],
+    "licenseAction": "block",
+    "allowScripts": ["esbuild"]
   }
 }
 ```
 
-Strictness is configurable. Confirmed failures (missing package/version, integrity mismatch, invalid signature, unsafe archive, incompatible import) can **not** be weakened by the policy file. See [docs/verification-rules.md](docs/verification-rules.md).
+| Setting                              | Meaning                                                   |
+| ------------------------------------ | --------------------------------------------------------- |
+| `vulnBlockSeverity`                  | Lowest advisory severity that blocks (default `critical`) |
+| `minPackageAgeDays`                  | Warn if the package is newer than this (default 30)       |
+| `minVersionAgeDays`                  | Warn if the version is newer than this (default 3)        |
+| `cooldownAction`                     | `warn` or `block` for new releases                        |
+| `blockedLicenses`, `allowedLicenses` | License ids to refuse, or the only ones to accept         |
+| `licenseAction`                      | `warn` or `block`                                         |
+| `allowScripts`                       | Packages whose install scripts you accept                 |
 
-## Privacy and network
+Confirmed failures, such as a missing package or a checksum mismatch, cannot be switched off. All settings: [verification rules](docs/verification-rules.md).
 
-Only public package names/versions are sent. Your source code, paths and environment are never uploaded. Full list in [docs/security-model.md](docs/security-model.md#outbound-network-connections):
+## Useful options
 
-- `registry.npmjs.org` (metadata, signing keys, tarballs)
-- `api.osv.dev` (package name + version, advisory ids)
-- `registry.npmjs.org` also serves search and full metadata (release dates) for the alternatives feature
-- `api.npmjs.org` (weekly downloads: typosquat-suspect names and alternatives comparison)
+| Option                                 | Meaning                                              |
+| -------------------------------------- | ---------------------------------------------------- |
+| `--verbose`                            | Show passed checks too                               |
+| `--format <terminal\|json\|sarif>`     | Choose the report format                             |
+| `--output <file>`                      | Save the report to a file                            |
+| `--fail-on <block\|warn\|unknown>`     | Choose what makes the command fail (default `block`) |
+| `--verify-provenance`                  | Cryptographically verify where the package was built |
+| `--use-npmrc`                          | Use your private registries from `.npmrc`            |
+| `--alternatives <auto\|always\|never>` | Control the suggestions for other packages           |
+| `--offline`                            | Use only cached data                                 |
 
-## Cache
+Full list: [CLI reference](docs/cli-reference.md).
 
-Metadata, advisories and signing keys are cached under the OS cache directory (`%LOCALAPPDATA%\depverify\cache`, `~/Library/Caches/depverify`, or `$XDG_CACHE_HOME/depverify`; override with `DEPVERIFY_CACHE_DIR`). Default TTL is one hour (`cacheTtlSeconds` in the policy file). Writes are atomic, corrupted entries are discarded, `--no-cache` bypasses it, `--offline` reads it ignoring TTL. Tarballs are not cached.
+**Exit codes** (for scripts): `0` passed, `1` problems found, `2` wrong usage or configuration, `3` a service was unreachable, `4` unexpected error.
 
-## Troubleshooting
+## Privacy
 
-See [docs/troubleshooting.md](docs/troubleshooting.md).
+Your source code, file paths and environment are never uploaded. `depverify` sends package names and versions to the npm registry and OSV.dev. Some features also contact the npm downloads service, PyPI, or the Sigstore trust server.
 
-## Development
+With `--use-npmrc`, names of private packages are not sent to OSV, and your token goes only to the registry it belongs to. Only use this option in projects you trust. Full list: [security model](docs/security-model.md).
 
-```bash
-npm ci --ignore-scripts
-npm run lint && npm run format && npm run typecheck
-npm test                 # unit + integration + e2e, fully mocked, no network
-npm run test:coverage
-npm run test:smoke       # builds, packs, installs into a clean project, uses the real network
-```
+## Limits
 
-Architecture: [docs/architecture.md](docs/architecture.md). Testing: [docs/testing.md](docs/testing.md).
+- It is not a malware scanner. It does not run or analyse package behaviour.
+- "No advisories" means none are known today.
+- Python support is basic: existence, version, yanked status, age and advisories.
+- `add` checks the packages you name. Run `depverify scan` afterwards to check what they pulled in.
+
+More: [limitations](docs/limitations.md).
+
+## More documentation
+
+[Installation](docs/installation.md) · [Usage](docs/usage.md) · [New features](docs/features.md) · [Alternatives](docs/alternatives.md) · [Troubleshooting](docs/troubleshooting.md) · [Architecture](docs/architecture.md) · [Testing](docs/testing.md) · [Changelog](CHANGELOG.md)
 
 ## Contributing
 
-Issues and pull requests are welcome. Please keep the core deterministic (no LLM calls), add tests with every change, never execute scanned package code, and document every option you add.
+Issues and pull requests are welcome.
+
+```bash
+git clone https://github.com/wahabansari/ai-dependency-verifier.git
+cd ai-dependency-verifier
+npm ci --ignore-scripts
+npm run build
+npm test
+```
+
+Please keep checks deterministic, add tests with every change, and never execute the code of a scanned package.
 
 ## License
 
-Apache-2.0 (see [LICENSE](LICENSE))
+[Apache-2.0](LICENSE)

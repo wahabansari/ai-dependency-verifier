@@ -1,7 +1,7 @@
 {
   "name": "ai-dependency-verifier",
   "version": "0.2.0",
-  "description": "Verify npm packages recommended by AI coding assistants: existence, versions, integrity, imports, advisories, scripts.",
+  "description": "Check npm packages before you install them: catches invented, vulnerable and suspicious dependencies suggested by AI coding assistants.",
   "type": "module",
   "bin": {
     "depverify": "dist/cli/index.js"
@@ -33,7 +33,9 @@
     "dependency",
     "verify",
     "security",
-    "cli"
+    "cli",
+    "mcp",
+    "slopsquatting"
   ],
   "scripts": {
     "dev": "tsx src/cli/index.ts",
