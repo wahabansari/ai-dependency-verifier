@@ -8,6 +8,23 @@ AI coding assistants sometimes suggest packages that do not exist, versions that
 - **Safe to run.** It never executes package code. Your project changes only when you ask for it (`add`, `fix --write`, `init --write`).
 - **Honest.** If something cannot be checked, it says `UNKNOWN`. It never counts that as a pass.
 
+## What's new
+
+### 0.2.0
+
+- **Install safely:** `depverify add <package>` checks a package first, then installs the exact version it checked.
+- **Fix vulnerabilities:** `depverify fix` shows safe upgrades; `--write` applies them.
+- **For AI assistants:** an MCP server (`depverify mcp`), and the guard now also checks edits to `package.json`.
+- **For teams:** a GitHub Action, `scan --changed-only`, license rules, and warnings for very new releases.
+- **More projects:** pnpm and yarn lockfiles, private registries, and basic Python (PyPI) checks.
+- **Stronger proof:** `--verify-provenance` confirms where a package was built.
+
+**Before you upgrade:** 0.2.0 needs Node.js 22.22.2+, 24.15+ or 26+.
+
+### 0.1.0
+
+First release: `verify`, `scan`, `doctor`, `guard` and `init`.
+
 ## Quick start
 
 You need Node.js **22.22.2+, 24.15+ or 26+**.
